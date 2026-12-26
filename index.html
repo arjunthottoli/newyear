@@ -16,7 +16,7 @@ const cv = document.getElementById('c'), ctx = cv.getContext('2d');
 const NAME = 'NAVYA';
 const PHOTO = 'navya.png';          // 'photo.jpg' or a data:image/... string; empty shows a heart
 const SONG = 'music.mp3';  // keep it in the same folder as this file
-const START_AT =0;        // start the song from this second
+const START_AT = 0;        // start the song from this second
 const N = 3500, TAU = Math.PI * 2;
 let W, H, img = null, drones = [], shape = [], wish = [], rockets = [], sparks = [], t0 = performance.now();
 let skyline = [];
@@ -253,7 +253,7 @@ const birdFrames = [-1, 0, 1, 0].map(birdFrame);
 // flies in from the right and stops under the last "s" of "success"
 function drawBird(phase, time) {
   if (phase < 26) return;                          // starts after the wish is formed
-  const k = Math.min((phase - 26) / 4, 1);         // 6 = flight time in seconds
+  const k = Math.min((phase - 26) / 6, 1);         // 6 = flight time in seconds
   const e = 1 - (1 - k) ** 3;                      // slows down as it arrives
   const x = (W + 40) + (lastS.x - (W + 40)) * e;
   const y = lastS.y + 48 + Math.sin(time * 4) * 3 + (1 - e) * 60;
@@ -261,18 +261,31 @@ function drawBird(phase, time) {
   f.forEach(p => { ctx.fillStyle = p.col; ctx.fillRect(x + p.x - 33, y + p.y - 35, 2, 2); });
 }
 
-// ---------- main loop ----------
+// ---------- main loop
+// The song is the clock: the whole round is stretched or squeezed to fit it
+let started = false, noSong = false;
+function showTime(now) {
+  if (noSong) return (now - t0) / 1000;          // no audio file: use a normal clock
+  if (!started) return 0;                        // wait until the music plays
+  const played = Math.max(0, music.currentTime - START_AT);
+  const length = music.duration - START_AT;
+  // the round is 37 show-seconds; the last 5 real seconds hold the greeting
+  return length > 5 && isFinite(length) ? played * 37 / (length - 5) : played;
+}
+let doneAt = 0;          // set when the song has finished ----------
 let last = performance.now();
 function frame(now) {
   const dt = Math.min((now - last) / 1000, 0.05); last = now;
-  const t = (now - t0) / 1000;
+  const t = showTime(now);
 
   const sky = ctx.createLinearGradient(0, 0, 0, H);
   sky.addColorStop(0.55, '#020104'); sky.addColorStop(1, '#2a1236');
   ctx.fillStyle = sky; ctx.fillRect(0, 0, W, H);
-  // loop: New Year wish, then the globe in front of it, then photo and name
-  const phase = t % 37, scene = phase < 10 ? 'wish' : phase < 18 ? 'globe' : 'photo';
-  if (t > 3) fireworks(dt, scene === 'wish' ? 3 : 1.3);
+  // plays once: New Year wish, then the globe in front of it, then photo and name
+  const END = 37;          // the single round ends here
+  const phase = t, scene = doneAt || phase < 10 || phase >= END ? 'wish' : phase < 18 ? 'globe' : 'photo';
+  if (doneAt) { rockets = []; sparks = []; }
+  else if (t > 3) fireworks(dt, scene === 'wish' ? 3 : 1.3);
 
   if (scene === 'globe') {
     // the greeting stays behind, dimmed, and the globe hides the part it covers
@@ -308,17 +321,29 @@ function frame(now) {
     ctx.fillStyle = '#0d0914';
     ctx.fillRect(b.x, H - b.h, b.w, b.h);
     b.win.forEach(w => {
-      if (Math.random() < dt * 0.03) w.on = !w.on;   // someone flips a switch
+      if (!doneAt && Math.random() < dt * 0.03) w.on = !w.on;   // someone flips a switch
       ctx.fillStyle = w.on ? w.col : '#19141f';
       ctx.fillRect(b.x + w.x, H - b.h + w.y, 3, 4);
     });
   });
   drawMessage(dt, scene === 'photo' && phase > 23);
-  if (scene === 'photo') drawBird(phase, t);
-  requestAnimationFrame(frame);
+  if (scene === 'photo') drawBird(phase, now / 1000);
+  if (!started && !noSong) {
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.font = '20px sans-serif';
+    ctx.fillText('Tap to start', W / 2, H / 2);
+  }
+  // 5 seconds after the song ends, stop drawing: the screen stays still
+  if (!doneAt || now - doneAt < 5000) requestAnimationFrame(frame);
 }
 
-addEventListener('resize', () => { resize(); start(); });
+addEventListener('resize', () => {
+  resize(); start();
+  if (doneAt) {                       // redraw the still greeting at the new size
+    const stopped = performance.now() - doneAt >= 5000;
+    doneAt = performance.now();
+    if (stopped) requestAnimationFrame(frame);
+  }
+});
 resize(); start(); requestAnimationFrame(frame);
 if (PHOTO) {
   const im = new Image();
@@ -330,9 +355,12 @@ if (PHOTO) {
 const music = new Audio(SONG);
 music.volume = 0.6;
 music.currentTime = START_AT;
-music.addEventListener('ended', () => { music.currentTime = START_AT; music.play(); });
+music.addEventListener('playing', () => { started = true; });
+music.addEventListener('error', () => { noSong = true; t0 = performance.now(); });
+music.addEventListener('ended', () => { doneAt = performance.now(); });   // play once
 music.play().catch(() => {});   // works only if the browser allows autoplay
 addEventListener('click', () => {
+  if (doneAt) return;
   if (music.paused) music.play().catch(() => {});
   else music.pause();
 });
